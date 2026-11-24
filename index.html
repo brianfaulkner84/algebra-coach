@@ -450,6 +450,13 @@ var Grader = (function () {
     }
     if (s.undef) return res('incorrect', 'This one does have a value. Recheck the change in x. Is it really 0?');
     if (numEqual(s, a.value)) return res('correct');
+    // Estimates (lines of fit, readings from a graph): any value inside the accepted range counts.
+    if (part.range && s.value >= part.range[0] - 1e-9 && s.value <= part.range[1] + 1e-9) return res('correct');
+    if (part.range) {
+      var cmr = customMistake(part, function (m) { if (m.value == null) return false; var mv = answerNumber(m.value); return mv.ok && numEqual(s, mv.value); });
+      if (cmr) return res('incorrect', cmr);
+      return res('incorrect', s.value < part.range[0] ? 'That estimate is too low for this data. Recheck your work.' : 'That estimate is too high for this data. Recheck your work.');
+    }
     var cm = customMistake(part, function (m) { if (m.value == null) return false; var mv = answerNumber(m.value); return mv.ok && numEqual(s, mv.value); });
     if (cm) return res('incorrect', cm);
     if (a.value !== 0 && numEqual(s, -a.value)) return res('incorrect', 'Close. The size is right but check your sign.');
@@ -502,14 +509,61 @@ var Grader = (function () {
     return res('incorrect', 'Check your endpoint values. Find the output at the first and last input.');
   }
 
+  /** Is the typed equation written in the requested form? Equivalence is checked separately. */
+  function formOk(form, raw) {
+    var s = stripFuncNotation(norm(raw)).toLowerCase().replace(/\s+/g, '');
+    var sides = s.split('='); if (sides.length !== 2) return false;
+    var L = parseLinearEquation(sides[0] + '=0'), R = parseLinearEquation(sides[1] + '=0');
+    var Rconst = !/[a-z]/.test(sides[1]), Lconst = !/[a-z]/.test(sides[0]);
+    if (form === 'standard') {
+      // Ax + By = C: variable terms on the left, one constant on the right.
+      return L.ok && Rconst && Math.abs(L.c0) < 1e-9;
+    }
+    if (form === 'point-slope') {
+      // y - y1 = m(x - x1): left is y plus or minus a number, right is a number times (x plus or minus a number).
+      if (!L.ok || L.vars.length !== 1 || Math.abs(L.coef[L.vars[0]] - 1) > 1e-9) return false;
+      var num = '(?:\\(?[-+]?\\d*\\.?\\d+(?:/\\d*\\.?\\d+)?\\)?)';
+      var re = new RegExp('^[-+]?' + num + '?\\*?\\(([a-z])(?:[-+]' + num + ')?\\)$');
+      var m = sides[1].match(re);
+      return !!m && m[1] !== L.vars[0];
+    }
+    if (form === 'slope-intercept') return L.ok && L.vars.length === 1 && Math.abs(L.coef[L.vars[0]] - 1) < 1e-9 && Math.abs(L.c0) < 1e-9 && /^[a-z]$/.test(sides[0]);
+    return true;
+  }
+  var FORM_MSG = {
+    'standard': 'Your equation is equivalent, but write it in standard form: Ax + By = C, with the x and y terms on the left and the number on the right.',
+    'point-slope': 'Your equation is equivalent, but write it in point-slope form: y - y1 = m(x - x1).',
+    'slope-intercept': 'Your equation is equivalent, but write it in slope-intercept form: y = mx + b.'
+  };
+  function slopeIntercept(e) {
+    var dv = e.lhsVar || (e.vars.indexOf('y') >= 0 ? 'y' : e.vars[e.vars.length - 1]), iv = e.vars.filter(function (x) { return x !== dv; })[0];
+    var b = e.coef[dv] || 0; if (!iv || Math.abs(b) < 1e-12) return null;
+    return { m: -(e.coef[iv] || 0) / b, b: -e.c0 / b };
+  }
   function gradeEquation(part, raw) {
     var e = parseLinearEquation(raw);
     if (!e.ok) return res('invalid', FORMAT_MSG.equation);
+    if (part.fit) {
+      // Line of fit: any line whose slope and y-intercept fall in the accepted ranges counts.
+      var si = slopeIntercept(e);
+      if (!si || e.vars.length !== 2) return res('incorrect', 'Write your line of fit as y = mx + b.');
+      var fm = part.fit.m, fb = part.fit.b, mOk = si.m >= fm[0] - 1e-9 && si.m <= fm[1] + 1e-9, bOk = si.b >= fb[0] - 1e-9 && si.b <= fb[1] + 1e-9;
+      if (mOk && bOk) return res('correct');
+      if (!mOk && (si.m > 0) !== (fm[0] + fm[1] > 0)) return res('incorrect', 'Check the direction of your line. Does the data go up or down from left to right?');
+      if (!mOk) return res('incorrect', 'Your slope is ' + (si.m < fm[0] ? 'too small' : 'too large') + ' for this data. Pick two points on your line of fit that sit close to the data and recompute the slope.');
+      return res('incorrect', 'Your slope is reasonable. Your line sits too ' + (si.b < fb[0] ? 'low' : 'high') + '. Recheck your y-intercept.');
+    }
     var answers = [].concat(part.answer);
     var target = parseLinearEquation(answers[0]);
     var aliasVars = part.varAliases || {};
     // allow aliases like l for ℓ already handled by norm
     var ok = answers.some(function (a) { var t = parseLinearEquation(a); return t.ok && sameLinear(e, t); });
+    if (ok && part.notSame) {
+      var orig = parseLinearEquation(part.notSame);
+      var same = orig.ok && e.vars.join() === orig.vars.join() && e.vars.every(function (v) { return Math.abs((e.coef[v] || 0) - (orig.coef[v] || 0)) < 1e-9; }) && Math.abs(e.c0 - orig.c0) < 1e-9;
+      if (same) return res('incorrect', 'That is the equation you started with. Multiply or divide both sides by a number to make a new equivalent equation.');
+    }
+    if (ok && part.form && !formOk(part.form, raw)) return res('incorrect', FORM_MSG[part.form]);
     if (ok) {
       if (part.solvedFor) {
         var v = part.solvedFor;

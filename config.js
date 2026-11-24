@@ -65,6 +65,62 @@ window.AC_CONFIG = {
    "resources": [],
    "redo": true,
    "gpAnswers": true
+  },
+  "ch5-5.1": {
+   "status": "open",
+   "mode": "practice",
+   "calculator": "basic",
+   "resources": [],
+   "redo": true,
+   "gpAnswers": true
+  },
+  "ch5-5.2": {
+   "status": "open",
+   "mode": "practice",
+   "calculator": "basic",
+   "resources": [],
+   "redo": true,
+   "gpAnswers": true
+  },
+  "ch5-5.3": {
+   "status": "open",
+   "mode": "practice",
+   "calculator": "basic",
+   "resources": [],
+   "redo": true,
+   "gpAnswers": true
+  },
+  "ch5-5.4": {
+   "status": "open",
+   "mode": "practice",
+   "calculator": "basic",
+   "resources": [],
+   "redo": true,
+   "gpAnswers": true
+  },
+  "ch5-5.5": {
+   "status": "open",
+   "mode": "practice",
+   "calculator": "basic",
+   "resources": [],
+   "redo": true,
+   "gpAnswers": true
+  },
+  "ch5-5.6": {
+   "status": "open",
+   "mode": "practice",
+   "calculator": "graphing",
+   "resources": [],
+   "redo": true,
+   "gpAnswers": true
+  },
+  "ch5-5.7": {
+   "status": "open",
+   "mode": "practice",
+   "calculator": "graphing",
+   "resources": [],
+   "redo": true,
+   "gpAnswers": true
   }
  },
  "teacherKey": {
