@@ -2265,6 +2265,16 @@ function call(fn) {
   .fnrow .err { color:var(--bad); font-size:13px; }
   #calcHistory div { padding:6px 4px; border-bottom:1px solid var(--line); }
   #calcHistory .res { font-weight:700; color:var(--navy); text-align:right; }
+  #dataTbl { width:100%; border-collapse:collapse; margin:6px 0; }
+  #dataTbl th { background:var(--navy); color:#fff; padding:4px; font-size:14px; }
+  #dataTbl td { padding:2px; border-bottom:1px solid var(--line); }
+  #dataTbl td.n { width:26px; text-align:center; color:var(--muted); font-size:13px; }
+  #dataTbl input { width:100%; min-height:34px; padding:4px 6px; text-align:center; }
+  #fitOut { background:#fff8ea; border:1px solid var(--amber); border-radius:10px; padding:8px 10px; margin:8px 0; display:none; }
+  #fitOut .eqn { font-size:20px; font-weight:700; color:var(--navy); }
+  .solve { display:flex; align-items:center; gap:6px; margin:4px 0; flex-wrap:wrap; }
+  .solve input { width:90px; min-height:34px; }
+  .solve .out { font-weight:700; color:var(--navy); }
   .calcpad { display:grid; grid-template-columns:repeat(5,1fr); gap:6px; margin-top:8px; }
   .calcpad button { min-height:42px; padding:2px; font-weight:600; }
 </style>
@@ -2277,6 +2287,7 @@ function call(fn) {
 <div id="calc" aria-label="Calculator">
   <header>
     <h3>Calculator</h3>
+    <button type="button" id="calcTabData">Data</button>
     <button type="button" id="calcTabGraph">Graph</button>
     <button type="button" id="calcTabCalc" class="on">Calculate</button>
     <button type="button" onclick="Tools.toggleCalc(false)" aria-label="Close calculator">✕</button>
@@ -2287,10 +2298,20 @@ function call(fn) {
       <div class="row" style="margin-top:8px"><input type="text" id="calcIn" class="ans-like" placeholder="Type an expression, like (8 - 2)/(4 - 1)" autocomplete="off"><button type="button" class="primary" id="calcGo">=</button></div>
       <div class="calcpad" id="calcPad"></div>
     </div>
+    <div id="calcPaneData" style="display:none">
+      <p class="muted" style="margin:0 0 4px">Type x-values and y-values, one pair per row. Like L1 and L2 on a graphing calculator.</p>
+      <table id="dataTbl"><thead><tr><th></th><th>x</th><th>y</th></tr></thead><tbody id="dataBody"></tbody></table>
+      <div class="row"><button type="button" class="small" id="dataAdd">+ Row</button><button type="button" class="small" id="dataClear">Clear</button><button type="button" class="small" id="dataPlot">Scatter plot</button></div>
+      <button type="button" class="primary" id="dataFit" style="width:100%;margin-top:8px">Best-fitting line</button>
+      <div id="fitOut"></div>
+      <p style="margin-top:10px"><button type="button" class="small ghost" onclick="Trainer.open()">Practice this on a TI-84 style calculator →</button></p>
+    </div>
     <div id="calcPaneGraph" style="display:none">
       <canvas id="calcCanvas" width="800" height="800"></canvas>
-      <div class="row" style="margin:6px 0"><button type="button" class="small" id="zIn">Zoom +</button><button type="button" class="small" id="zOut">Zoom −</button><button type="button" class="small" id="zReset">Reset</button><span class="muted grow" id="trace">Drag to move. Tap to trace.</span></div>
+      <div class="row" style="margin:6px 0"><button type="button" class="small" id="zIn">Zoom +</button><button type="button" class="small" id="zOut">Zoom −</button><button type="button" class="small" id="zFit">Fit</button><button type="button" class="small" id="zReset">Reset</button><span class="muted grow" id="trace">Drag to move. Tap to trace.</span></div>
       <div id="fnList"></div>
+      <div class="solve"><span>Line 1: when x =</span><input type="text" id="solveX" class="ans-like" autocomplete="off"><span>y =</span><span class="out" id="solveXOut"></span></div>
+      <div class="solve"><span>Line 1: when y =</span><input type="text" id="solveY" class="ans-like" autocomplete="off" placeholder="0 for zero"><span>x =</span><span class="out" id="solveYOut"></span></div>
     </div>
   </div>
 </div>
@@ -2353,19 +2374,23 @@ var Tools = (function () {
 
   // ---------- calculator ----------
   var fns = [{ src: '', fn: null, color: '#2b6cb0' }, { src: '', fn: null, color: '#c53030' }, { src: '', fn: null, color: '#2f855a' }, { src: '', fn: null, color: '#805ad5' }];
-  var view = { cx: 0, cy: 0, half: 10 }, traceX = null;
+  var HOME = { x0: -10, x1: 10, y0: -10, y1: 10 }, view = Object.assign({}, HOME), traceX = null;
+  var pts = [], fnInputs = [];
 
   function setMode(m) {
     mode = m || 'basic';
     var cb = document.getElementById('btnCalc');
     if (cb) cb.style.display = mode === 'off' ? 'none' : '';
     document.getElementById('calcTabGraph').style.display = mode === 'graphing' ? '' : 'none';
+    document.getElementById('calcTabData').style.display = mode === 'graphing' ? '' : 'none';
     if (mode !== 'graphing') tab('calc');
     if (mode === 'off') toggleCalc(false);
   }
   function tab(which) {
     document.getElementById('calcPaneCalc').style.display = which === 'calc' ? '' : 'none';
     document.getElementById('calcPaneGraph').style.display = which === 'graph' ? '' : 'none';
+    document.getElementById('calcPaneData').style.display = which === 'data' ? '' : 'none';
+    document.getElementById('calcTabData').classList.toggle('on', which === 'data');
     document.getElementById('calcTabCalc').classList.toggle('on', which === 'calc');
     document.getElementById('calcTabGraph').classList.toggle('on', which === 'graph');
     if (which === 'graph') drawGraph();
@@ -2407,13 +2432,13 @@ var Tools = (function () {
     fns.forEach(function (f, i) {
       var row = document.createElement('div'); row.className = 'fnrow';
       row.innerHTML = '<span class="sw" style="background:' + f.color + '"></span><span class="lbl">y =</span>';
-      var inp = document.createElement('input'); inp.type = 'text'; inp.className = 'ans-like'; inp.placeholder = i === 0 ? 'e.g. -2x + 5' : ''; inp.autocomplete = 'off';
+      var inp = document.createElement('input'); inp.type = 'text'; inp.className = 'ans-like'; inp.placeholder = i === 0 ? 'e.g. -2x + 5' : ''; inp.autocomplete = 'off'; fnInputs.push(inp);
       var err = document.createElement('div'); err.className = 'err';
       inp.addEventListener('input', function () {
         f.src = inp.value; err.textContent = '';
         if (!inp.value.trim()) { f.fn = null; drawGraph(); return; }
         try { var c = AMath.compile(inp.value); c({ x: 1 }); f.fn = c; } catch (e) { f.fn = null; err.textContent = e.message; }
-        drawGraph();
+        drawGraph(); solveUpdate();
       });
       var wrap = document.createElement('div'); wrap.className = 'grow'; wrap.appendChild(inp); wrap.appendChild(err);
       row.appendChild(wrap); list.appendChild(row);
@@ -2422,13 +2447,13 @@ var Tools = (function () {
   function niceStep(span) { var raw = span / 10, p = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / p; return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p; }
   function drawGraph() {
     var cv = document.getElementById('calcCanvas'); if (!cv || document.getElementById('calcPaneGraph').style.display === 'none') return;
-    var ctx = cv.getContext('2d'), W = cv.width, H = cv.height, h = view.half;
-    var x0 = view.cx - h, x1 = view.cx + h, y0 = view.cy - h, y1 = view.cy + h;
+    var ctx = cv.getContext('2d'), W = cv.width, H = cv.height;
+    var x0 = view.x0, x1 = view.x1, y0 = view.y0, y1 = view.y1;
     function X(x) { return (x - x0) / (x1 - x0) * W; } function Y(y) { return H - (y - y0) / (y1 - y0) * H; }
     ctx.clearRect(0, 0, W, H); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
-    var st = niceStep(2 * h); ctx.lineWidth = 1; ctx.font = '22px Calibri, Carlito, Arial'; ctx.fillStyle = '#5b6478';
+    var st = niceStep(x1 - x0), sty = niceStep(y1 - y0); ctx.lineWidth = 1; ctx.font = '22px Calibri, Carlito, Arial'; ctx.fillStyle = '#5b6478';
     for (var gx = Math.ceil(x0 / st) * st; gx <= x1; gx += st) { ctx.strokeStyle = '#e6e9f1'; ctx.beginPath(); ctx.moveTo(X(gx), 0); ctx.lineTo(X(gx), H); ctx.stroke(); if (Math.abs(gx) > st / 2) ctx.fillText(+gx.toFixed(6), X(gx) + 3, Math.min(Math.max(Y(0) + 22, 22), H - 6)); }
-    for (var gy = Math.ceil(y0 / st) * st; gy <= y1; gy += st) { ctx.strokeStyle = '#e6e9f1'; ctx.beginPath(); ctx.moveTo(0, Y(gy)); ctx.lineTo(W, Y(gy)); ctx.stroke(); if (Math.abs(gy) > st / 2) ctx.fillText(+gy.toFixed(6), Math.min(Math.max(X(0) + 4, 4), W - 60), Y(gy) - 4); }
+    for (var gy = Math.ceil(y0 / sty) * sty; gy <= y1; gy += sty) { ctx.strokeStyle = '#e6e9f1'; ctx.beginPath(); ctx.moveTo(0, Y(gy)); ctx.lineTo(W, Y(gy)); ctx.stroke(); if (Math.abs(gy) > sty / 2) ctx.fillText(+gy.toFixed(6), Math.min(Math.max(X(0) + 4, 4), W - 60), Y(gy) - 4); }
     ctx.strokeStyle = '#1E2761'; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.moveTo(X(0), 0); ctx.lineTo(X(0), H); ctx.moveTo(0, Y(0)); ctx.lineTo(W, Y(0)); ctx.stroke();
     fns.forEach(function (f) {
@@ -2440,6 +2465,7 @@ var Tools = (function () {
       }
       ctx.stroke();
     });
+    pts.forEach(function (p) { ctx.fillStyle = '#1E2761'; ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), 9, 0, 7); ctx.fill(); });
     if (traceX !== null) {
       var f0 = fns.filter(function (f) { return f.fn; })[0];
       if (f0) { var ty = f0.fn({ x: traceX }); if (isFinite(ty)) { ctx.fillStyle = '#E8A33D'; ctx.beginPath(); ctx.arc(X(traceX), Y(ty), 10, 0, 7); ctx.fill(); document.getElementById('trace').textContent = 'x = ' + AMath.fmt(+traceX.toFixed(4)) + ', y = ' + AMath.fmt(+ty.toFixed(4)); } }
@@ -2447,21 +2473,100 @@ var Tools = (function () {
   }
   function wireGraph() {
     var cv = document.getElementById('calcCanvas'), drag = null;
-    cv.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, moved: false }; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY, v: Object.assign({}, view), moved: false }; cv.setPointerCapture(e.pointerId); });
     cv.addEventListener('pointermove', function (e) {
-      if (!drag) return; var r = cv.getBoundingClientRect(), dx = (e.clientX - drag.x) / r.width * 2 * view.half, dy = (e.clientY - drag.y) / r.height * 2 * view.half;
+      if (!drag) return; var r = cv.getBoundingClientRect(), v = drag.v, dx = (e.clientX - drag.x) / r.width * (v.x1 - v.x0), dy = (e.clientY - drag.y) / r.height * (v.y1 - v.y0);
       if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 6) drag.moved = true;
-      view.cx = drag.cx - dx; view.cy = drag.cy + dy; drawGraph();
+      view = { x0: v.x0 - dx, x1: v.x1 - dx, y0: v.y0 + dy, y1: v.y1 + dy }; drawGraph();
     });
     cv.addEventListener('pointerup', function (e) {
-      if (drag && !drag.moved) { var r = cv.getBoundingClientRect(); var st = niceStep(2 * view.half) / 10; traceX = Math.round((view.cx - view.half + (e.clientX - r.left) / r.width * 2 * view.half) / st) * st; drawGraph(); }
+      if (drag && !drag.moved) { var r = cv.getBoundingClientRect(); var st = niceStep(view.x1 - view.x0) / 10; traceX = Math.round((view.x0 + (e.clientX - r.left) / r.width * (view.x1 - view.x0)) / st) * st; drawGraph(); }
       drag = null;
     });
-    document.getElementById('zIn').onclick = function () { view.half /= 2; drawGraph(); };
-    document.getElementById('zOut').onclick = function () { view.half *= 2; drawGraph(); };
-    document.getElementById('zReset').onclick = function () { view = { cx: 0, cy: 0, half: 10 }; traceX = null; document.getElementById('trace').textContent = 'Drag to move. Tap to trace.'; drawGraph(); };
+    function zoom(k) { var cx = (view.x0 + view.x1) / 2, cy = (view.y0 + view.y1) / 2, hx = (view.x1 - view.x0) / 2 * k, hy = (view.y1 - view.y0) / 2 * k; view = { x0: cx - hx, x1: cx + hx, y0: cy - hy, y1: cy + hy }; drawGraph(); }
+    document.getElementById('zIn').onclick = function () { zoom(0.5); };
+    document.getElementById('zOut').onclick = function () { zoom(2); };
+    document.getElementById('zFit').onclick = function () { fitView(); drawGraph(); };
+    document.getElementById('zReset').onclick = function () { view = Object.assign({}, HOME); traceX = null; document.getElementById('trace').textContent = 'Drag to move. Tap to trace.'; drawGraph(); };
+  }
+  // ---------- data lists and best-fitting line ----------
+  function addRow(x, y) {
+    var body = document.getElementById('dataBody'), tr = document.createElement('tr');
+    tr.innerHTML = '<td class="n">' + (body.children.length + 1) + '</td><td><input type="text" class="ans-like dx" autocomplete="off"></td><td><input type="text" class="ans-like dy" autocomplete="off"></td>';
+    if (x != null) tr.querySelector('.dx').value = x; if (y != null) tr.querySelector('.dy').value = y;
+    tr.querySelectorAll('input').forEach(function (i) { i.addEventListener('input', readPts); });
+    body.appendChild(tr); if (kpOn) setNativeKeyboard(true);
+  }
+  function num(v) { v = String(v).trim().replace(/−/g, '-'); if (!v) return NaN; try { return AMath.compile(v)({}); } catch (e) { return NaN; } }
+  function readPts() {
+    pts = []; document.querySelectorAll('#dataBody tr').forEach(function (tr) {
+      var x = num(tr.querySelector('.dx').value), y = num(tr.querySelector('.dy').value);
+      if (isFinite(x) && isFinite(y)) pts.push([x, y]);
+    });
+  }
+  function round(v, d) { var k = Math.pow(10, d); return Math.round(v * k) / k; }
+  function fitView() {
+    var xs = pts.map(function (p) { return p[0]; }), ys = pts.map(function (p) { return p[1]; });
+    if (!xs.length) { view = Object.assign({}, HOME); return; }
+    var a = Math.min.apply(null, xs.concat([0])), b = Math.max.apply(null, xs), c = Math.min.apply(null, ys), d = Math.max.apply(null, ys);
+    if (c > 0 && c < (d - c) * 2) c = 0;
+    var px = (b - a) * 0.12 || 1, py = (d - c) * 0.15 || 1;
+    view = { x0: a - px, x1: b + px, y0: c - py, y1: d + py };
+  }
+  function bestFit() {
+    readPts(); var out = document.getElementById('fitOut'); out.style.display = 'block';
+    var n = pts.length;
+    if (n < 2) { out.innerHTML = 'Enter at least 2 points.'; return null; }
+    var sx = 0, sy = 0, sxx = 0, sxy = 0;
+    pts.forEach(function (p) { sx += p[0]; sy += p[1]; sxx += p[0] * p[0]; sxy += p[0] * p[1]; });
+    var den = n * sxx - sx * sx;
+    if (Math.abs(den) < 1e-12) { out.innerHTML = 'All the x-values are the same, so there is no best-fitting line of the form y = ax + b.'; return null; }
+    var a = (n * sxy - sx * sy) / den, b = (sy - a * sx) / n;
+    var ar = round(a, 4), br = round(b, 4);
+    var eq = ar + 'x ' + (br < 0 ? '- ' + Math.abs(br) : '+ ' + br);
+    out.innerHTML = '<div class="muted">Best-fitting line (linear regression), y = ax + b</div><div class="eqn">y = ' + esc(eq.replace(/-/g, '−')) + '</div>' +
+      '<div>a = ' + ar + ' &nbsp; (a is the slope, m)<br>b = ' + br + ' &nbsp; (the y-intercept)</div>' +
+      '<div class="muted" style="margin-top:4px">Round the way your problem says.</div>' +
+      '<button type="button" class="small primary" id="fitGraph" style="margin-top:6px">Graph this line</button>';
+    document.getElementById('fitGraph').onclick = function () {
+      var i = 0; for (var k = 0; k < fns.length; k++) { if (!fns[k].fn) { i = k; break; } }
+      fnInputs[i].value = eq; fnInputs[i].dispatchEvent(new Event('input'));
+      fitView(); tab('graph');
+    };
+    return { a: a, b: b };
+  }
+  function firstFn() { return fns.filter(function (f) { return f.fn; })[0]; }
+  function solveUpdate() {
+    var f = firstFn(), xo = document.getElementById('solveXOut'), yo = document.getElementById('solveYOut');
+    var xv = num(document.getElementById('solveX').value), yv = num(document.getElementById('solveY').value);
+    xo.textContent = ''; yo.textContent = '';
+    if (!f) return;
+    if (isFinite(xv)) { try { var y = f.fn({ x: xv }); xo.textContent = isFinite(y) ? AMath.fmt(round(y, 4)) : 'undefined'; } catch (e) {} }
+    if (isFinite(yv)) {
+      var g = function (x) { return f.fn({ x: x }) - yv; }, x;
+      try {
+        var g0 = g(0), g1 = g(1);
+        if (g1 !== g0) { x = -g0 / (g1 - g0); if (Math.abs(g(x)) > 1e-6 * (1 + Math.abs(yv))) x = undefined; }
+        if (x === undefined) {
+          var lo = view.x0, hi = view.x1, N = 800, prev = g(lo), px = lo;
+          for (var i = 1; i <= N && x === undefined; i++) {
+            var cx = lo + (hi - lo) * i / N, cur = g(cx);
+            if (isFinite(prev) && isFinite(cur) && prev * cur <= 0) { var a = px, b = cx; for (var k = 0; k < 60; k++) { var m = (a + b) / 2; if (g(a) * g(m) <= 0) b = m; else a = m; } x = (a + b) / 2; }
+            prev = cur; px = cx;
+          }
+        }
+      } catch (e) {}
+      yo.textContent = x === undefined ? 'not found on this view' : AMath.fmt(round(x, 4));
+    }
   }
   function init() {
+    for (var r = 0; r < 6; r++) addRow();
+    document.getElementById('dataAdd').onclick = function () { addRow(); };
+    document.getElementById('dataClear').onclick = function () { document.getElementById('dataBody').innerHTML = ''; for (var r = 0; r < 6; r++) addRow(); pts = []; document.getElementById('fitOut').style.display = 'none'; };
+    document.getElementById('dataPlot').onclick = function () { readPts(); if (!pts.length) { toast('Type some points first.'); return; } fitView(); tab('graph'); };
+    document.getElementById('dataFit').onclick = bestFit;
+    document.getElementById('calcTabData').onclick = function () { tab('data'); };
+    ['solveX', 'solveY'].forEach(function (id) { document.getElementById(id).addEventListener('input', solveUpdate); });
     buildKeys(); buildCalcPad(); buildFnList(); wireGraph();
     document.getElementById('calcTabGraph').onclick = function () { tab('graph'); };
     document.getElementById('calcTabCalc').onclick = function () { tab('calc'); };
@@ -2469,7 +2574,658 @@ var Tools = (function () {
     document.getElementById('calcIn').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); evaluate(); } });
     try { if (localStorage.getItem('ac_kp') === '1') toggleKeypad(true); } catch (e) {}
   }
-  return { init: init, toggleKeypad: toggleKeypad, toggleCalc: toggleCalc, setMode: setMode, refreshInputs: function () { setNativeKeyboard(kpOn); } };
+  return { init: init, toggleKeypad: toggleKeypad, toggleCalc: toggleCalc, setMode: setMode, tab: tab, refreshInputs: function () { setNativeKeyboard(kpOn); } };
+})();
+</script>
+
+<style>
+  /* ---------- TI-84 style practice calculator ---------- */
+  #trainer { position:fixed; inset:0; z-index:90; background:rgba(15,20,40,.55); display:none; overflow:auto; }
+  #trainer .tr-wrap { display:flex; gap:16px; justify-content:center; align-items:flex-start; padding:12px; flex-wrap:wrap; }
+  #trainer .tr-dev { width:min(380px, 100%, calc((100vh - 16px) * 0.41)); background:#2b2f38; border-radius:22px 22px 34px 34px; padding:14px 14px 18px; box-shadow:0 10px 30px rgba(0,0,0,.4); user-select:none; -webkit-user-select:none; }
+  #trainer .tr-top { display:flex; align-items:center; justify-content:space-between; color:#c9cede; font-size:13px; margin:0 4px 8px; }
+  #trainer .tr-top b { color:#fff; letter-spacing:.5px; }
+  #trainer .tr-top button { background:#444a57; color:#fff; border:1px solid #5a6170; min-height:30px; padding:2px 10px; border-radius:8px; }
+  #trCanvas { width:100%; aspect-ratio:4/3; display:block; border-radius:6px; border:6px solid #15171c; background:#dfe6d4; }
+  #trainer .tr-keys { display:grid; grid-template-columns:repeat(5, 1fr); gap:clamp(2px, .6vh, 9px) 7px; margin-top:clamp(6px, 1.4vh, 12px); }
+  #trainer .tk { padding-top:clamp(10px, 1.6vh, 13px); }
+  #trainer .tk { position:relative; padding-top:13px; }
+  #trainer .tk small { position:absolute; top:0; left:0; right:0; text-align:center; font-size:9.5px; line-height:12px; color:#f2b04c; white-space:nowrap; overflow:hidden; }
+  #trainer .tk button { width:100%; min-height:clamp(22px, 3.5vh, 34px); padding:2px 0; border-radius:8px; border:none; font-size:13px; font-weight:700; background:#1d2027; color:#fff; box-shadow:0 2px 0 #0d0e11; cursor:pointer; }
+  #trainer .tk button:active { transform:translateY(1px); box-shadow:none; }
+  #trainer .tk.num button { background:#e9ebef; color:#111; font-size:16px; }
+  #trainer .tk.fn button { background:#3c4250; }
+  #trainer .tk.sec button { background:#E8A33D; color:#111; }
+  #trainer .tk.alp button { background:#3f7d5c; }
+  #trainer .tk.ent button { background:#c9ced9; color:#111; }
+  #trainer .tk.on2 button { outline:3px solid #fff; }
+  #trainer .tr-arrows { grid-column:4 / span 2; grid-row:2 / span 2; position:relative; height:100%; min-height:clamp(60px, 10vh, 86px); }
+  #trainer .tr-arrows button { position:absolute; width:36%; height:36%; border-radius:50%; border:none; background:#c9ced9; color:#111; font-size:13px; font-weight:700; cursor:pointer; padding:0; }
+  #trainer .tr-side { width:min(380px, 100%); background:#fff; border-radius:14px; padding:12px 14px; }
+  #trainer .tr-side h3 { margin:0 0 6px; color:var(--navy); }
+  #trTip { background:#fff8ea; border:1px solid var(--amber); border-radius:10px; padding:8px 10px; margin:8px 0; min-height:22px; font-size:14px; }
+  #trainer details { border-top:1px solid var(--line); padding:6px 0; }
+  #trainer summary { font-weight:700; cursor:pointer; color:var(--navy); }
+  #trainer ol { margin:6px 0 4px 18px; padding:0; font-size:14px; }
+  #trainer .kbd { display:inline-block; background:#2b2f38; color:#fff; border-radius:5px; padding:0 5px; font-size:12px; font-weight:700; }
+  #trainer .kbd.s { background:#E8A33D; color:#111; }
+  @media (max-width:600px) { #trainer .tr-wrap { padding:6px; } #trainer .tk button { min-height:32px; font-size:12px; } #trainer .tk.num button { font-size:15px; } }
+</style>
+
+<div id="trainer" aria-label="TI-84 practice calculator">
+  <div class="tr-wrap">
+    <div class="tr-dev">
+      <div class="tr-top"><b>TI-84 Practice</b><span id="trInd"></span><button type="button" onclick="Trainer.close()">Close ✕</button></div>
+      <canvas id="trCanvas" width="640" height="480"></canvas>
+      <div class="tr-keys" id="trKeys"></div>
+    </div>
+    <div class="tr-side">
+      <h3>TI-84 Practice Calculator</h3>
+      <p class="muted" style="margin:0">Practice the same keys and menus as a TI-84 (and TI-83). Tap the keys, or use your keyboard: numbers, + − * / ^ ( ), Enter, Backspace, and the arrow keys.</p>
+      <div id="trTip">Tip: Press <span class="kbd">STAT</span> to enter data, or <span class="kbd">Y=</span> to type an equation.</div>
+      <details open><summary>Find a best-fitting line</summary><ol>
+        <li><span class="kbd">STAT</span>, then <span class="kbd">ENTER</span> for 1:Edit.</li>
+        <li>Type the x-values in L1 and the y-values in L2. Press <span class="kbd">ENTER</span> after each number.</li>
+        <li><span class="kbd">STAT</span>, then <span class="kbd">▶</span> to CALC, then <span class="kbd">4</span> for LinReg(ax+b).</li>
+        <li>Arrow down to Calculate and press <span class="kbd">ENTER</span>. a is the slope, b is the y-intercept.</li>
+      </ol></details>
+      <details><summary>Make a scatter plot</summary><ol>
+        <li><span class="kbd s">2nd</span> <span class="kbd">Y=</span> for STAT PLOT, then <span class="kbd">ENTER</span> for Plot1.</li>
+        <li>Press <span class="kbd">ENTER</span> on On.</li>
+        <li><span class="kbd">ZOOM</span>, then <span class="kbd">9</span> for ZoomStat.</li>
+      </ol></details>
+      <details><summary>Graph a line</summary><ol>
+        <li><span class="kbd">Y=</span>, then type the equation. Use <span class="kbd">X,T,θ,n</span> for x.</li>
+        <li><span class="kbd">ZOOM</span>, then <span class="kbd">6</span> for ZStandard, or press <span class="kbd">GRAPH</span>.</li>
+        <li><span class="kbd">TRACE</span> and the arrow keys move along the line.</li>
+      </ol></details>
+      <details><summary>Find y for a given x</summary><ol>
+        <li>Graph the line first.</li>
+        <li><span class="kbd s">2nd</span> <span class="kbd">TRACE</span> for CALC, then <span class="kbd">1</span> for value.</li>
+        <li>Type the x-value and press <span class="kbd">ENTER</span>.</li>
+      </ol></details>
+      <details><summary>Find a zero</summary><ol>
+        <li><span class="kbd s">2nd</span> <span class="kbd">TRACE</span> for CALC, then <span class="kbd">2</span> for zero.</li>
+        <li>Left Bound? Move left of where the line crosses the x-axis. <span class="kbd">ENTER</span>.</li>
+        <li>Right Bound? Move to the right of it. <span class="kbd">ENTER</span>.</li>
+        <li>Guess? Press <span class="kbd">ENTER</span> again.</li>
+      </ol></details>
+      <details><summary>Negative numbers</summary><p style="font-size:14px;margin:6px 0">Use <span class="kbd">(−)</span> for a negative number, like ⁻3. The <span class="kbd">−</span> key is only for subtracting. Mixing them up gives ERR:SYNTAX, just like a real TI-84.</p></details>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">A practice tool made for Mr. Faulkner's students. Not made by or connected to Texas Instruments. TI-84 and TI-83 are trademarks of Texas Instruments.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+var Trainer = (function () {
+  var W = 640, H = 480, COLS = 26, ROWS = 10, CW = W / COLS, LH = H / ROWS;
+  var cv, ctx, built = false, blink = true;
+  var st = {
+    screen: 'home', second: false, alpha: false,
+    hist: [], entry: '', cur: 0, ans: 0, lastEntry: '',
+    L: { 1: [], 2: [], 3: [] },
+    Y: ['', '', '', '', '', '', ''], yRow: 0, yCur: 0,
+    win: { xmin: -10, xmax: 10, xscl: 1, ymin: -10, ymax: 10, yscl: 1 }, wRow: 0, wBuf: null,
+    plot1: false, plotSel: 0,
+    menu: null, back: 'home',
+    le: { col: 1, row: 0, top: 0, buf: null },
+    wiz: null, tr: null, calc: null, err: null, tbl: { top: 0 }
+  };
+  var DEF_WIN = { xmin: -10, xmax: 10, xscl: 1, ymin: -10, ymax: 10, yscl: 1 };
+
+  // ---------- keys ----------
+  // [id, label, 2nd label, class]
+  var KEYS = [
+    ['yeq', 'Y=', 'STAT PLOT', 'fn'], ['window', 'WINDOW', 'TBLSET', 'fn'], ['zoom', 'ZOOM', 'FORMAT', 'fn'], ['trace', 'TRACE', 'CALC', 'fn'], ['graph', 'GRAPH', 'TABLE', 'fn'],
+    ['2nd', '2nd', '', 'sec'], ['mode', 'MODE', 'QUIT', ''], ['del', 'DEL', 'INS', ''], null, null,
+    ['alpha', 'ALPHA', 'A-LOCK', 'alp'], ['xt', 'X,T,θ,n', 'LINK', ''], ['stat', 'STAT', 'LIST', ''], null, null,
+    ['math', 'MATH', 'TEST', ''], ['apps', 'APPS', 'ANGLE', ''], ['prgm', 'PRGM', 'DRAW', ''], ['vars', 'VARS', 'DISTR', ''], ['clear', 'CLEAR', '', ''],
+    ['inv', 'x⁻¹', 'MATRIX', ''], ['sin', 'SIN', 'SIN⁻¹', ''], ['cos', 'COS', 'COS⁻¹', ''], ['tan', 'TAN', 'TAN⁻¹', ''], ['pow', '^', 'π', ''],
+    ['sq', 'x²', '√', ''], ['comma', ',', 'EE', ''], ['lp', '(', '{', ''], ['rp', ')', '}', ''], ['div', '÷', 'e', ''],
+    ['log', 'LOG', '10ˣ', ''], ['7', '7', 'u', 'num'], ['8', '8', 'v', 'num'], ['9', '9', 'w', 'num'], ['mul', '×', '[', ''],
+    ['ln', 'LN', 'eˣ', ''], ['4', '4', 'L4', 'num'], ['5', '5', 'L5', 'num'], ['6', '6', 'L6', 'num'], ['sub', '−', ']', ''],
+    ['sto', 'STO→', 'RCL', ''], ['1', '1', 'L1', 'num'], ['2', '2', 'L2', 'num'], ['3', '3', 'L3', 'num'], ['add', '+', 'MEM', ''],
+    ['on', 'ON', 'OFF', ''], ['0', '0', 'CATALOG', 'num'], ['dot', '.', 'i', 'num'], ['neg', '(−)', 'ANS', 'num'], ['enter', 'ENTER', 'ENTRY', 'ent']
+  ];
+
+  function tip(html) { var t = document.getElementById('trTip'); if (t) t.innerHTML = html; }
+  function fmt(v) {
+    if (!isFinite(v)) return 'ERR';
+    if (v === 0) return '0';
+    var a = Math.abs(v), s;
+    if (a >= 1e10 || a < 0.001) { s = v.toExponential(9).replace(/\.?0+e/, 'e'); var p = s.split('e'); s = p[0] + 'ᴇ' + (+p[1]); }
+    else s = String(parseFloat(v.toPrecision(10)));
+    s = s.replace(/^(-?)0\./, '$1.');
+    return s.replace(/-/g, '⁻');
+  }
+
+  // ---------- expression evaluation with TI rules ----------
+  function syntaxErr(m) { var e = new Error('SYNTAX'); e.ti = 'SYNTAX'; e.hint = m; return e; }
+  function prep(src) {
+    var s = src.replace(/Ans/g, '(' + numStr(st.ans) + ')').replace(/⁻¹/g, '^(⁻1)');
+    if (/L\d/.test(s)) throw syntaxErr('Lists like L1 are used in STAT, not in a math expression.');
+    var out = '', prev = '';
+    for (var i = 0; i < s.length; i++) {
+      var c = s[i];
+      if (c === '-') {
+        if (!prev || '(+-*/^,'.indexOf(prev) >= 0 || prev === '⁻') throw syntaxErr('You used the <span class="kbd">−</span> (subtract) key where a negative number goes. Use <span class="kbd">(−)</span> for a negative.');
+        out += '-';
+      } else if (c === '⁻') {
+        if (prev && /[0-9.)xX²]/.test(prev)) out += '*';
+        out += '-';
+      } else out += c;
+      if (c !== ' ') prev = c;
+    }
+    if (/[+\-*/^]$/.test(out.trim())) throw syntaxErr('The expression ends with an operation. Finish it or delete the last symbol.');
+    return out;
+  }
+  function numStr(v) {
+    var a = Math.abs(v), s = String(a);
+    if (/e/.test(s)) { var p = a.toExponential(14).split('e'); s = p[0] + '*10^(' + (+p[1] < 0 ? '⁻' : '') + Math.abs(+p[1]) + ')'; }
+    return (v < 0 ? '⁻' : '') + s;
+  }
+  function evalExpr(src, x) {
+    var s = prep(src);
+    var f;
+    try { f = AMath.compile(s); } catch (e) { throw syntaxErr('Check your parentheses and symbols.'); }
+    return f({ x: x === undefined ? 0 : x });
+  }
+  function yfn(i) {
+    var src = st.Y[i]; if (!src.trim()) return null;
+    var s; try { s = prep(src); var f = AMath.compile(s); f({ x: 1 }); return function (x) { try { return f({ x: x }); } catch (e) { return NaN; } }; } catch (e) { return null; }
+  }
+  function activeFns() { var r = []; for (var i = 0; i < st.Y.length; i++) { var f = yfn(i); if (f) r.push({ i: i, f: f }); } return r; }
+
+  // ---------- menus ----------
+  function M(tabs, back) { return { tabs: tabs, tab: 0, sel: 0, back: back || st.screen }; }
+  function item(label, act) { return { label: label, act: act }; }
+  function notHere(name) { return function () { tip(name + ' is not needed for Algebra 1, so this trainer skips it.'); }; }
+  function statMenu() {
+    return M([
+      { name: 'EDIT', items: [item('1:Edit...', function () { goListEdit(); }), item('2:SortA(', notHere('SortA')), item('3:SortD(', notHere('SortD')), item('4:ClrList', function () { pasteHome('ClrList '); }), item('5:SetUpEditor', notHere('SetUpEditor'))] },
+      { name: 'CALC', items: [item('1:1-Var Stats', notHere('1-Var Stats')), item('2:2-Var Stats', notHere('2-Var Stats')), item('3:Med-Med', notHere('Med-Med')), item('4:LinReg(ax+b)', function () { goWizard(); }), item('5:QuadReg', notHere('QuadReg')), item('6:CubicReg', notHere('CubicReg')), item('7:QuartReg', notHere('QuartReg')), item('8:LinReg(a+bx)', notHere('LinReg(a+bx). Use 4:LinReg(ax+b)')), item('9:LnReg', notHere('LnReg'))] },
+      { name: 'TESTS', items: [item('1:Z-Test...', notHere('TESTS')), item('2:T-Test...', notHere('TESTS')), item('3:2-SampZTest...', notHere('TESTS'))] }
+    ], 'home');
+  }
+  function zoomMenu() {
+    return M([{ name: 'ZOOM', items: [item('1:ZBox', notHere('ZBox')), item('2:Zoom In', function () { zoomBy(0.25); }), item('3:Zoom Out', function () { zoomBy(4); }), item('4:ZDecimal', function () { setWin({ xmin: -6.6, xmax: 6.6, xscl: 1, ymin: -4.1, ymax: 4.1, yscl: 1 }); }), item('5:ZSquare', notHere('ZSquare')), item('6:ZStandard', function () { setWin(DEF_WIN); }), item('7:ZTrig', notHere('ZTrig')), item('8:ZInteger', notHere('ZInteger')), item('9:ZoomStat', zoomStat), item('0:ZoomFit', zoomFit)] },
+      { name: 'MEMORY', items: [item('1:ZPrevious', notHere('ZPrevious'))] }], 'graph');
+  }
+  function calcMenu() {
+    return M([{ name: 'CALCULATE', items: [item('1:value', function () { startCalc('value'); }), item('2:zero', function () { startCalc('zero'); }), item('3:minimum', notHere('minimum')), item('4:maximum', notHere('maximum')), item('5:intersect', function () { startCalc('intersect'); }), item('6:dy/dx', notHere('dy/dx')), item('7:∫f(x)dx', notHere('∫f(x)dx'))] }], 'graph');
+  }
+  function plotMenu() {
+    return M([{ name: 'STAT PLOTS', items: [item('1:Plot1...' + (st.plot1 ? 'On' : 'Off'), function () { st.screen = 'plot'; st.plotSel = st.plot1 ? 0 : 0; render(); }), item('2:Plot2...Off', notHere('Plot2. Use Plot1')), item('3:Plot3...Off', notHere('Plot3. Use Plot1')), item('4:PlotsOff', function () { st.plot1 = false; pasteHome('PlotsOff'); })] }], st.screen);
+  }
+  function varsMenu() {
+    var target = st.screen;
+    return M([{ name: 'VARS', items: [item('1:Window...', notHere('Window variables')), item('2:Zoom...', notHere('Zoom variables')), item('5:Statistics...', notHere('Statistics variables'))] },
+      { name: 'Y-VARS', items: [item('1:Function...', function () { st.menu = M([{ name: 'FUNCTION', items: [1, 2, 3, 4, 5, 6, 7].map(function (k) { return item(k + ':Y' + k, function () { insertText('Y' + k, target); }); }) }], target); st.screen = 'menu'; render(); })] }], target);
+  }
+  function openMenu(m) { st.menu = m; st.screen = 'menu'; render(); }
+  function menuKey(k) {
+    var m = st.menu, items = m.tabs[m.tab].items;
+    if (k === 'right' || k === 'left') { m.tab = (m.tab + (k === 'right' ? 1 : m.tabs.length - 1)) % m.tabs.length; m.sel = 0; }
+    else if (k === 'down') m.sel = (m.sel + 1) % items.length;
+    else if (k === 'up') m.sel = (m.sel + items.length - 1) % items.length;
+    else if (k === 'enter') { var it = items[m.sel]; st.screen = m.back; it.act(); if (st.screen === 'menu' && st.menu === m) st.screen = m.back; }
+    else if (/^\d$/.test(k)) { var idx = -1; items.forEach(function (it, i) { if (it.label.charAt(0) === k) idx = i; }); if (idx >= 0) { m.sel = idx; st.screen = m.back; items[idx].act(); } }
+    else if (k === 'clear' || k === 'quit') { st.screen = k === 'quit' ? 'home' : m.back; if (st.screen === 'menu') st.screen = 'home'; }
+    render();
+  }
+
+  // ---------- home ----------
+  function pasteHome(txt) { st.screen = 'home'; insertText(txt, 'home'); }
+  function insertText(txt, where) {
+    where = where || st.screen;
+    if (where === 'home') { st.entry = st.entry.slice(0, st.cur) + txt + st.entry.slice(st.cur); st.cur += txt.length; st.screen = 'home'; }
+    else if (where === 'yeq') { var s = st.Y[st.yRow]; st.Y[st.yRow] = s.slice(0, st.yCur) + txt + s.slice(st.yCur); st.yCur += txt.length; st.screen = 'yeq'; }
+    else if (where === 'wizard') { var r = st.wiz.row, f = ['x', 'y', 'f', 'eq'][r]; if (f) { st.wiz[f] = txt; } st.screen = 'wizard'; }
+    else if (where === 'listedit') { st.le.buf = (st.le.buf || '') + txt; st.screen = 'listedit'; }
+    else if (where === 'window') { st.wBuf = (st.wBuf || '') + txt; st.screen = 'window'; }
+    else if (where === 'trace' || where === 'graph') { if (st.tr) st.tr.input = (st.tr.input || '') + txt; }
+    render();
+  }
+  function homeOut(lines) { st.hist.push(lines); if (st.hist.length > 40) st.hist.shift(); }
+  function runHome() {
+    var e = st.entry.trim();
+    if (!e) { if (!st.lastEntry) return; e = st.lastEntry; }
+    st.lastEntry = e;
+    if (/^ClrList/.test(e)) {
+      var ls = (e.match(/L\d/g) || []); ls.forEach(function (l) { st.L[l.charAt(1)] = []; });
+      homeOut({ inp: e, out: ['Done'] }); st.entry = ''; st.cur = 0;
+      tip(ls.length ? 'Cleared ' + ls.join(' and ') + '.' : 'Type the lists to clear, like ClrList L1,L2 (use 2nd 1 for L1).'); render(); return;
+    }
+    if (e === 'PlotsOff') { homeOut({ inp: e, out: ['Done'] }); st.entry = ''; st.cur = 0; render(); return; }
+    try {
+      var v = evalExpr(e);
+      if (!isFinite(v)) { showErr('DIVIDE BY 0', 'You divided by zero, or the result is undefined.'); return; }
+      st.ans = v; homeOut({ inp: e, out: [fmt(v)] }); st.entry = ''; st.cur = 0;
+      if (/^Ans-/.test(e)) tip('Your entry started with Ans−. That happens when the first key is <span class="kbd">−</span>. For a negative number, start with <span class="kbd">(−)</span>.');
+      else tip('Answer stored in ANS. <span class="kbd s">2nd</span> <span class="kbd">(−)</span> pastes it.');
+    } catch (err) { showErr(err.ti || 'SYNTAX', err.hint || 'Check the expression.'); }
+    render();
+  }
+  function showErr(name, hint) { st.err = { name: name, back: st.screen }; st.screen = 'err'; tip('<b>ERR:' + name + '</b>. ' + hint + ' Press <span class="kbd">2</span> for Goto to fix it, or <span class="kbd">1</span> to Quit.'); render(); }
+
+  // ---------- list editor ----------
+  function goListEdit() { st.screen = 'listedit'; st.le.buf = null; tip('Type a number, then <span class="kbd">ENTER</span>. Use the arrows to move between L1, L2, and L3.'); render(); }
+  function leKey(k) {
+    var le = st.le, list = st.L[le.col];
+    if (k === 'enter' || k === 'down' || k === 'up') {
+      if (le.buf !== null && le.buf !== '') {
+        if (le.row < 0) { if (le.buf === '__clear') { st.L[le.col] = []; } le.buf = null; le.row = 0; render(); return; }
+        try { var v = evalExpr(le.buf); list[le.row] = v; } catch (e) { showErr('SYNTAX', 'That entry is not a number.'); return; }
+        le.buf = null; if (k === 'enter') le.row++;
+      } else if (k === 'enter' && le.row < 0) { le.row = 0; }
+      if (k === 'down') le.row = Math.min(le.row + 1, list.length);
+      if (k === 'up') le.row = Math.max(le.row - 1, -1);
+    } else if (k === 'left' || k === 'right') { le.buf = null; le.col = Math.min(3, Math.max(1, le.col + (k === 'right' ? 1 : -1))); le.row = Math.min(le.row, st.L[le.col].length); }
+    else if (k === 'del') { if (le.row >= 0 && le.row < list.length) list.splice(le.row, 1); le.buf = null; }
+    else if (k === 'clear') { if (le.row < 0) { le.buf = '__clear'; tip('Press <span class="kbd">ENTER</span> to clear the whole list.'); } else le.buf = ''; }
+    else if (k.ch) { if (le.row < 0) return; le.buf = (le.buf || '') + k.ch; }
+    var top = le.top; if (le.row < top) top = Math.max(0, le.row); if (le.row > top + 6) top = le.row - 6; le.top = top;
+    render();
+  }
+
+  // ---------- LinReg wizard ----------
+  function goWizard() { st.wiz = { row: 0, x: 'L1', y: 'L2', f: '', eq: '' }; st.screen = 'wizard'; tip('Xlist and Ylist are already L1 and L2. Arrow down to <b>Calculate</b> and press <span class="kbd">ENTER</span>.'); render(); }
+  function wizKey(k) {
+    var w = st.wiz;
+    if (k === 'down') w.row = Math.min(4, w.row + 1); else if (k === 'up') w.row = Math.max(0, w.row - 1);
+    else if (k === 'clear') { if (w.row === 3) w.eq = ''; else if (w.row === 2) w.f = ''; }
+    else if (k === 'enter') { if (w.row === 4) doLinReg(); else w.row++; }
+    else if (k.list) { if (w.row === 0) w.x = k.list; else if (w.row === 1) w.y = k.list; }
+    else if (k === 'vars') { if (w.row === 3) { openMenu(varsMenu()); return; } }
+    render();
+  }
+  function doLinReg() {
+    var w = st.wiz, xs = st.L[w.x.charAt(1)], ys = st.L[w.y.charAt(1)];
+    if (!xs || !ys || xs.length !== ys.length) { st.screen = 'home'; showErr('DIM MISMATCH', w.x + ' and ' + w.y + ' must have the same number of values.'); return; }
+    if (xs.length < 2) { st.screen = 'home'; showErr('STAT', 'Enter at least 2 data points in the lists first (STAT, 1:Edit).'); return; }
+    var n = xs.length, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (var i = 0; i < n; i++) { sx += xs[i]; sy += ys[i]; sxx += xs[i] * xs[i]; sxy += xs[i] * ys[i]; }
+    var den = n * sxx - sx * sx; if (Math.abs(den) < 1e-12) { st.screen = 'home'; showErr('DIVIDE BY 0', 'All x-values are the same.'); return; }
+    var a = (n * sxy - sx * sy) / den, b = (sy - a * sx) / n;
+    count('ti84-practice-linreg');
+    homeOut({ inp: 'LinReg(ax+b) ' + w.x + ',' + w.y + (w.eq ? ',' + w.eq : ''), out: ['LinReg', 'y=ax+b', 'a=' + fmt(a), 'b=' + fmt(b)], left: true });
+    if (w.eq) { var yi = +w.eq.charAt(1) - 1; st.Y[yi] = fmt(a).replace(/⁻/g, '⁻') + 'X+' + fmt(b); st.Y[yi] = st.Y[yi].replace('+⁻', '-'); }
+    st.screen = 'home'; st.entry = ''; st.cur = 0;
+    tip('The best-fitting line is y = ax + b with a = ' + fmt(a) + ' and b = ' + fmt(b) + '. a is the slope. Round the way your problem says.' + (w.eq ? ' It was also saved in ' + w.eq + '. Press <span class="kbd">GRAPH</span>.' : ''));
+    render();
+  }
+
+  // ---------- Y= ----------
+  function goYeq() { st.screen = 'yeq'; st.yCur = st.Y[st.yRow].length; tip('Type the right side of y = ... Use <span class="kbd">X,T,θ,n</span> for x. Then press <span class="kbd">GRAPH</span>.'); render(); }
+  function yeqKey(k) {
+    var s = st.Y[st.yRow];
+    if (k === 'down' || k === 'enter') { st.yRow = Math.min(st.Y.length - 1, st.yRow + 1); st.yCur = st.Y[st.yRow].length; }
+    else if (k === 'up') { if (st.yRow === 0) { tip('Plot1 is turned on with 2nd Y= (STAT PLOT).'); } st.yRow = Math.max(0, st.yRow - 1); st.yCur = st.Y[st.yRow].length; }
+    else if (k === 'left') st.yCur = Math.max(0, st.yCur - 1); else if (k === 'right') st.yCur = Math.min(s.length, st.yCur + 1);
+    else if (k === 'clear') { st.Y[st.yRow] = ''; st.yCur = 0; }
+    else if (k === 'del') { st.Y[st.yRow] = s.slice(0, st.yCur) + s.slice(st.yCur + tokLen(s, st.yCur)); }
+    else if (k.ch) insertText(k.ch, 'yeq');
+    render();
+  }
+  function tokLen(s, i) { var m = s.slice(i).match(/^(Ans|LinReg\(ax\+b\)|ClrList|⁻¹|√\(|L\d|Y\d)/); return m ? m[0].length : 1; }
+
+  // ---------- window ----------
+  var WF = ['xmin', 'xmax', 'xscl', 'ymin', 'ymax', 'yscl'], WL = ['Xmin=', 'Xmax=', 'Xscl=', 'Ymin=', 'Ymax=', 'Yscl='];
+  function winKey(k) {
+    function commit() { if (st.wBuf !== null && st.wBuf !== '') { try { st.win[WF[st.wRow]] = evalExpr(st.wBuf); } catch (e) { showErr('SYNTAX', 'Type a number.'); return false; } } st.wBuf = null; return true; }
+    if (k === 'down' || k === 'enter') { if (commit()) st.wRow = Math.min(5, st.wRow + 1); }
+    else if (k === 'up') { if (commit()) st.wRow = Math.max(0, st.wRow - 1); }
+    else if (k === 'clear') st.wBuf = '';
+    else if (k.ch) st.wBuf = (st.wBuf || '') + k.ch;
+    if (st.screen === 'window') render();
+  }
+  function setWin(w) { st.win = Object.assign({}, w); st.screen = 'graph'; st.tr = null; render(); }
+  function zoomBy(k) { var w = st.win, cx = (w.xmin + w.xmax) / 2, cy = (w.ymin + w.ymax) / 2, hx = (w.xmax - w.xmin) / 2 * k, hy = (w.ymax - w.ymin) / 2 * k; setWin({ xmin: cx - hx, xmax: cx + hx, xscl: w.xscl, ymin: cy - hy, ymax: cy + hy, yscl: w.yscl }); }
+  function zoomStat() {
+    var xs = st.L[1], ys = st.L[2];
+    if (!xs.length || xs.length !== ys.length) { st.screen = 'home'; showErr('DIM MISMATCH', 'Put the same number of values in L1 and L2 first.'); return; }
+    if (!st.plot1) tip('ZoomStat fits the window to your data. Turn on Plot1 (2nd Y=) to see the points.');
+    var a = Math.min.apply(null, xs), b = Math.max.apply(null, xs), c = Math.min.apply(null, ys), d = Math.max.apply(null, ys);
+    var px = (b - a) * 0.1 || 1, py = (d - c) * 0.1 || 1;
+    setWin({ xmin: a - px, xmax: b + px, xscl: niceScl(b - a), ymin: c - py, ymax: d + py, yscl: niceScl(d - c) });
+  }
+  function zoomFit() {
+    var fs = activeFns(); if (!fs.length) { setWin(st.win); return; }
+    var lo = Infinity, hi = -Infinity, w = st.win;
+    for (var i = 0; i <= 100; i++) { var x = w.xmin + (w.xmax - w.xmin) * i / 100; fs.forEach(function (o) { var y = o.f(x); if (isFinite(y)) { lo = Math.min(lo, y); hi = Math.max(hi, y); } }); }
+    if (!isFinite(lo)) return; if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+    setWin({ xmin: w.xmin, xmax: w.xmax, xscl: w.xscl, ymin: lo, ymax: hi, yscl: niceScl(hi - lo) });
+  }
+  function niceScl(span) { if (!(span > 0)) return 1; var raw = span / 8, p = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / p; return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p; }
+
+  // ---------- graph, trace, calc ----------
+  function dX() { return (st.win.xmax - st.win.xmin) / 264; }
+  function snapX(x) { var w = st.win, k = Math.round((x - w.xmin) / dX()); return w.xmin + k * dX(); }
+  function startTrace() {
+    var fs = activeFns();
+    if (!fs.length && !(st.plot1 && st.L[1].length)) { st.screen = 'graph'; tip('Nothing to trace. Type an equation in <span class="kbd">Y=</span> first.'); render(); return; }
+    st.tr = { k: 0, x: snapX((st.win.xmin + st.win.xmax) / 2), input: null, pi: 0 };
+    st.screen = 'graph'; st.calc = null;
+    tip('Use <span class="kbd">◀</span> <span class="kbd">▶</span> to move along the graph, <span class="kbd">▲</span> <span class="kbd">▼</span> to switch graphs. Type a number and press <span class="kbd">ENTER</span> to jump to that x.');
+    render();
+  }
+  function traceTargets() { var t = activeFns().map(function (o) { return { kind: 'fn', i: o.i, f: o.f }; }); if (st.plot1 && st.L[1].length && st.L[1].length === st.L[2].length) t.push({ kind: 'plot' }); return t; }
+  function startCalc(kind) {
+    var fs = activeFns();
+    if (!fs.length) { st.screen = 'graph'; tip('Type an equation in <span class="kbd">Y=</span> first.'); render(); return; }
+    if (kind === 'intersect' && fs.length < 2) { st.screen = 'graph'; tip('intersect needs two equations in Y=.'); render(); return; }
+    st.tr = { k: 0, x: snapX((st.win.xmin + st.win.xmax) / 2), input: kind === 'value' ? '' : null, pi: 0 };
+    st.calc = { kind: kind, step: 0 };
+    st.screen = 'graph';
+    if (kind === 'value') tip('Type the x-value, then press <span class="kbd">ENTER</span>.');
+    if (kind === 'zero') tip('Left Bound? Move the cursor to the <b>left</b> of where the graph crosses the x-axis, then press <span class="kbd">ENTER</span>.');
+    if (kind === 'intersect') tip('First curve? Press <span class="kbd">ENTER</span> on the first line.');
+    render();
+  }
+  function graphKey(k) {
+    var tr = st.tr, c = st.calc;
+    if (!tr) { if (k === 'clear') { st.screen = 'home'; render(); return; } if (['left', 'right', 'up', 'down'].indexOf(k) >= 0) { startTrace(); } return; }
+    var tg = traceTargets();
+    if (k.ch && /[0-9.⁻-]/.test(k.ch)) { tr.input = (tr.input || '') + (k.ch === '-' ? '⁻' : k.ch); render(); return; }
+    if (k === 'clear') { if (tr.input) { tr.input = ''; render(); return; } st.tr = null; st.calc = null; if (c) { render(); return; } st.screen = 'home'; render(); return; }
+    if (k === 'left' || k === 'right') {
+      var t = tg[tr.k % tg.length];
+      if (t && t.kind === 'plot') { tr.pi = Math.max(0, Math.min(st.L[1].length - 1, tr.pi + (k === 'right' ? 1 : -1))); }
+      else { tr.x = snapX(tr.x + (k === 'right' ? 1 : -1) * dX()); keepInView(tr.x); }
+    } else if (k === 'up' || k === 'down') {
+      if (tg.length) tr.k = (tr.k + (k === 'down' ? 1 : tg.length - 1)) % tg.length;
+    } else if (k === 'enter') {
+      if (tr.input !== null && tr.input !== '') {
+        try { var v = evalExpr(tr.input); tr.x = v; keepInView(v); } catch (e) { tr.input = ''; tip('Type a number for x.'); render(); return; }
+        tr.input = null;
+        if (c && c.kind === 'value') { var f0 = tg[tr.k % tg.length]; if (f0 && f0.kind === 'fn') { var yv = f0.f(v); tip('When x = ' + fmt(v) + ', y = ' + fmt(yv) + '.'); } c.step = 1; render(); return; }
+        if (!c || c.step >= 3) { render(); return; }
+      }
+      if (c && c.kind === 'zero') {
+        if (c.step === 0) { c.left = tr.x; c.step = 1; tip('Right Bound? Move the cursor to the <b>right</b> of the crossing, then press <span class="kbd">ENTER</span>.'); }
+        else if (c.step === 1) { c.right = tr.x; c.step = 2; tip('Guess? Press <span class="kbd">ENTER</span>.'); }
+        else if (c.step === 2) { findZero(); return; }
+      } else if (c && c.kind === 'intersect') {
+        if (c.step === 0) { c.f1 = tg[tr.k % tg.length]; c.step = 1; tr.k = (tr.k + 1) % tg.length; tip('Second curve? Press <span class="kbd">ENTER</span> on the second line.'); }
+        else if (c.step === 1) { c.f2 = tg[tr.k % tg.length]; c.step = 2; tip('Guess? Move near the crossing point and press <span class="kbd">ENTER</span>.'); }
+        else if (c.step === 2) { findIntersect(); return; }
+      }
+    }
+    render();
+  }
+  function keepInView(x) { var w = st.win; if (x < w.xmin || x > w.xmax) { var span = w.xmax - w.xmin; st.win.xmin = x - span / 2; st.win.xmax = x + span / 2; } }
+  function bisect(g, a, b) { var ga = g(a), gb = g(b); if (!(isFinite(ga) && isFinite(gb)) || ga * gb > 0) return null; for (var i = 0; i < 100; i++) { var m = (a + b) / 2, gm = g(m); if (ga * gm <= 0) { b = m; gb = gm; } else { a = m; ga = gm; } } return (a + b) / 2; }
+  function findZero() {
+    var c = st.calc, tg = traceTargets(), t = tg[st.tr.k % tg.length];
+    var a = Math.min(c.left, c.right), b = Math.max(c.left, c.right);
+    if (!t || t.kind !== 'fn') return;
+    var z = bisect(t.f, a, b);
+    if (z === null) { st.calc = null; showErr('NO SIGN CHANGE', 'The graph did not cross the x-axis between your Left and Right Bounds. Try again with the bounds on each side of the crossing.'); return; }
+    st.tr.x = z; st.calc = { kind: 'zero', step: 3, res: z };
+    tip('Zero: x = ' + fmt(z) + '. This is where y = 0.'); render();
+  }
+  function findIntersect() {
+    var c = st.calc, g = function (x) { return c.f1.f(x) - c.f2.f(x); }, x0 = st.tr.x, span = (st.win.xmax - st.win.xmin);
+    var z = null;
+    for (var r = span / 20; r <= span * 64 && z === null; r *= 2) z = bisect(g, x0 - r, x0 + r);
+    if (z === null) { st.calc = null; showErr('NO SIGN CHANGE', 'These lines do not cross near your guess. Parallel lines never cross.'); return; }
+    st.tr.x = z; st.tr.k = 0; c.step = 3; c.res = z; c.ry = c.f1.f(z);
+    tip('Intersection: x = ' + fmt(z) + ', y = ' + fmt(c.ry) + '.'); render();
+  }
+
+  // ---------- table ----------
+  function tblKey(k) { if (k === 'down') st.tbl.top++; else if (k === 'up') st.tbl.top--; else if (k === 'clear') { st.screen = 'home'; } render(); }
+
+  // ---------- drawing ----------
+  function clr(bg) { ctx.fillStyle = bg || '#dfe6d4'; ctx.fillRect(0, 0, W, H); }
+  function txt(s, col, row, inv, color) {
+    ctx.font = 'bold 38px "Courier New", Courier, monospace'; ctx.textBaseline = 'middle';
+    var x = col * CW, y = row * LH + LH / 2;
+    if (inv) { ctx.fillStyle = '#16181d'; ctx.fillRect(x, row * LH + 2, CW * s.length, LH - 4); ctx.fillStyle = '#dfe6d4'; }
+    else ctx.fillStyle = color || '#16181d';
+    for (var i = 0; i < s.length; i++) ctx.fillText(s[i], x + i * CW + 2, y);
+  }
+  function rtxt(s, row) { txt(s.length > COLS ? s.slice(0, COLS) : s, Math.max(0, COLS - s.length), row); }
+  function cursorAt(col, row) { if (!blink) return; ctx.fillStyle = 'rgba(22,24,29,.75)'; ctx.fillRect(col * CW, row * LH + 4, CW - 2, LH - 8); if (st.second) { ctx.fillStyle = '#dfe6d4'; ctx.font = 'bold 30px monospace'; ctx.fillText('↑', col * CW + 4, row * LH + LH / 2); } }
+  function wrap(s) { var out = []; for (var i = 0; i < s.length; i += COLS) out.push(s.slice(i, i + COLS)); if (!out.length) out.push(''); return out; }
+  function drawHome() {
+    clr(); var lines = [];
+    st.hist.forEach(function (h) {
+      wrap(h.inp).forEach(function (l) { lines.push({ s: l, r: false }); });
+      h.out.forEach(function (o) { lines.push({ s: o, r: !h.left }); });
+    });
+    var ent = wrap(st.entry + ' '), entRows = ent.length;
+    var room = ROWS - entRows, show = lines.slice(Math.max(0, lines.length - room));
+    show.forEach(function (l, i) { if (l.r) rtxt(l.s, i); else txt(l.s, 0, i); });
+    var r0 = show.length;
+    ent.forEach(function (l, i) { txt(l.replace(/ $/, ''), 0, r0 + i); });
+    var cr = r0 + Math.floor(st.cur / COLS), cc = st.cur % COLS; cursorAt(cc, cr);
+  }
+  function drawMenu() {
+    clr(); var m = st.menu, col = 0;
+    m.tabs.forEach(function (t, i) { txt(t.name, col, 0, i === m.tab); col += t.name.length + 1; });
+    var items = m.tabs[m.tab].items, top = Math.max(0, m.sel - 8);
+    items.slice(top, top + 9).forEach(function (it, i) {
+      var idx = top + i, lab = it.label; var p = lab.indexOf(':');
+      txt(lab.slice(0, p + 1), 0, i + 1, idx === m.sel); txt(lab.slice(p + 1).slice(0, COLS - p - 1), p + 1, i + 1);
+    });
+  }
+  function drawList() {
+    clr(); var le = st.le;
+    [1, 2, 3].forEach(function (c, i) { txt('  L' + c + '   ', i * 8, 0, le.row < 0 && le.col === c); });
+    txt(String(le.col), 25, 0);
+    ctx.fillStyle = '#16181d'; ctx.fillRect(0, LH - 2, W, 2); ctx.fillRect(8 * CW - 6, LH, 2, LH * 8); ctx.fillRect(16 * CW - 6, LH, 2, LH * 8); ctx.fillRect(0, 9 * LH - 2, W, 2);
+    for (var r = 0; r < 8; r++) {
+      var idx = le.top + r;
+      [1, 2, 3].forEach(function (c, i) {
+        var v = st.L[c][idx], s = v === undefined ? (idx === st.L[c].length ? '' : '') : fmt(v);
+        if (s.length > 7) s = s.slice(0, 7);
+        var sel = le.row === idx && le.col === c;
+        if (sel) { ctx.fillStyle = '#16181d'; ctx.fillRect(i * 8 * CW, (r + 1) * LH + 2, 7.6 * CW, LH - 4); }
+        txt(s, i * 8 + (7 - s.length), r + 1, false, sel ? '#dfe6d4' : null);
+      });
+    }
+    var cur = st.L[le.col][le.row];
+    var bottom = 'L' + le.col + (le.row < 0 ? '=' : '(' + (le.row + 1) + ')=') + (le.buf !== null && le.buf !== '__clear' ? le.buf : (le.row < 0 ? (le.buf === '__clear' ? '' : '{' + st.L[le.col].slice(0, 3).map(fmt).join(',') + (st.L[le.col].length > 3 ? '...' : '') + '}') : (cur === undefined ? '' : fmt(cur))));
+    txt(bottom.slice(0, COLS), 0, 9);
+    if (le.buf !== null && le.buf !== '__clear') cursorAt(Math.min(COLS - 1, bottom.length), 9);
+  }
+  function drawYeq() {
+    clr(); txt('Plot1', 0, 0, st.plot1); txt('Plot2', 6, 0); txt('Plot3', 12, 0);
+    st.Y.forEach(function (s, i) {
+      var lab = '\\Y' + (i + 1) + '='; txt(lab, 0, i + 1);
+      if (s) { ctx.fillStyle = '#16181d'; ctx.fillRect(4 * CW, (i + 1) * LH + 6, 2 * CW - 4, LH - 12); ctx.fillStyle = '#dfe6d4'; ctx.font = 'bold 38px "Courier New", monospace'; ctx.fillText('=', 4 * CW + 10, (i + 1) * LH + LH / 2); }
+      txt(s.slice(0, COLS - 5), 5, i + 1);
+    });
+    var col = 5 + st.yCur; cursorAt(Math.min(COLS - 1, col), st.yRow + 1);
+  }
+  function drawWindow() {
+    clr(); txt('WINDOW', 0, 0, true);
+    WF.forEach(function (f, i) {
+      var val = (i === st.wRow && st.wBuf !== null) ? st.wBuf : fmt(st.win[f]);
+      txt(' ' + WL[i] + val, 0, i + 1);
+      if (i === st.wRow) cursorAt(Math.min(COLS - 1, 1 + WL[i].length + (st.wBuf !== null ? st.wBuf.length : 0)), i + 1);
+    });
+    txt(' Xres=1', 0, 7);
+  }
+  function drawPlot() {
+    clr(); txt('Plot1', 0, 0, true); txt('Plot2', 6, 0); txt('Plot3', 12, 0);
+    txt('On', 0, 1, st.plot1); txt('Off', 3, 1, !st.plot1);
+    txt('Type: Scatter', 0, 2); txt('Xlist:L1', 0, 3); txt('Ylist:L2', 0, 4); txt('Mark: □', 0, 5);
+    var c = st.plotSel === 0 ? 0 : 3; ctx.strokeStyle = '#16181d'; ctx.lineWidth = 3; ctx.strokeRect(c * CW - 2, LH + 3, (c === 0 ? 2 : 3) * CW + 4, LH - 6);
+  }
+  function drawWizard() {
+    clr(); var w = st.wiz;
+    txt('LinReg(ax+b)', 0, 0);
+    var rows = ['Xlist:' + w.x, 'Ylist:' + w.y, 'FreqList:' + w.f, 'Store RegEQ:' + w.eq, 'Calculate'];
+    rows.forEach(function (r, i) { txt(r, 0, i + 1, i === 4 && w.row === 4); });
+    if (w.row < 4) cursorAt(Math.min(COLS - 1, rows[w.row].length), w.row + 1);
+  }
+  function drawErr() { clr(); txt('ERR:' + st.err.name, 0, 0, true); txt('1:Quit', 0, 1); txt('2:Goto', 0, 2); }
+  function drawTable() {
+    clr(); var fs = activeFns().slice(0, 2);
+    txt('  X    ', 0, 0, true); fs.forEach(function (o, i) { txt(('  Y' + (o.i + 1) + '     ').slice(0, 9), 8 + i * 9, 0, true); });
+    if (!fs.length) { txt('Type an equation in Y=', 0, 2); return; }
+    for (var r = 0; r < 8; r++) {
+      var x = st.tbl.top + r, xs = fmt(x); txt(xs.slice(0, 7), 7 - Math.min(7, xs.length), r + 1);
+      fs.forEach(function (o, i) { var s = fmt(o.f(x)); s = s.slice(0, 8); txt(s, 8 + i * 9 + (8 - s.length), r + 1); });
+    }
+    txt('X=' + st.tbl.top, 0, 9);
+  }
+  function drawGraph() {
+    clr('#eef2e8'); var w = st.win;
+    function X(x) { return (x - w.xmin) / (w.xmax - w.xmin) * W; } function Y(y) { return H - (y - w.ymin) / (w.ymax - w.ymin) * H; }
+    ctx.strokeStyle = '#16181d'; ctx.lineWidth = 2;
+    if (w.ymin <= 0 && w.ymax >= 0) { ctx.beginPath(); ctx.moveTo(0, Y(0)); ctx.lineTo(W, Y(0)); ctx.stroke(); if (w.xscl > 0 && (w.xmax - w.xmin) / w.xscl < 200) for (var tx = Math.ceil(w.xmin / w.xscl) * w.xscl; tx <= w.xmax; tx += w.xscl) { ctx.beginPath(); ctx.moveTo(X(tx), Y(0) - 7); ctx.lineTo(X(tx), Y(0) + 7); ctx.stroke(); } }
+    if (w.xmin <= 0 && w.xmax >= 0) { ctx.beginPath(); ctx.moveTo(X(0), 0); ctx.lineTo(X(0), H); ctx.stroke(); if (w.yscl > 0 && (w.ymax - w.ymin) / w.yscl < 200) for (var ty = Math.ceil(w.ymin / w.yscl) * w.yscl; ty <= w.ymax; ty += w.yscl) { ctx.beginPath(); ctx.moveTo(X(0) - 7, Y(ty)); ctx.lineTo(X(0) + 7, Y(ty)); ctx.stroke(); } }
+    var colors = ['#1f4fa8', '#b3261e', '#1d7a46', '#6b3fa0', '#9a5b00', '#0b6e7a', '#444'];
+    activeFns().forEach(function (o) {
+      ctx.strokeStyle = colors[o.i]; ctx.lineWidth = 4; ctx.beginPath(); var pen = false;
+      for (var i = 0; i <= W; i += 2) { var x = w.xmin + i / W * (w.xmax - w.xmin), y = o.f(x); if (!isFinite(y) || Math.abs(Y(y)) > 1e5) { pen = false; continue; } if (pen) ctx.lineTo(i, Y(y)); else { ctx.moveTo(i, Y(y)); pen = true; } }
+      ctx.stroke();
+    });
+    if (st.plot1) {
+      if (st.L[1].length !== st.L[2].length) { txt('ERR:DIM MISMATCH', 0, 0, true); }
+      else { ctx.strokeStyle = '#16181d'; ctx.lineWidth = 3; st.L[1].forEach(function (x, i) { ctx.strokeRect(X(x) - 7, Y(st.L[2][i]) - 7, 14, 14); }); }
+    }
+    var tr = st.tr, c = st.calc;
+    if (c && c.kind === 'zero' && c.step >= 1 && c.step < 3) { ctx.fillStyle = '#16181d'; ctx.beginPath(); var lx = X(c.left); ctx.moveTo(lx, 10); ctx.lineTo(lx + 16, 0); ctx.lineTo(lx + 16, 20); ctx.fill(); if (c.step >= 2) { var rx = X(c.right); ctx.beginPath(); ctx.moveTo(rx, 10); ctx.lineTo(rx - 16, 0); ctx.lineTo(rx - 16, 20); ctx.fill(); } }
+    if (tr) {
+      var tg = traceTargets(), t = tg[tr.k % tg.length], px, py, label = '';
+      if (t && t.kind === 'plot') { px = st.L[1][tr.pi]; py = st.L[2][tr.pi]; label = 'P1:L1,L2'; }
+      else if (t) { px = tr.x; py = t.f(px); label = 'Y' + (t.i + 1) + '=' + st.Y[t.i]; }
+      if (t && isFinite(py)) {
+        var sx = X(px), sy = Y(py); ctx.strokeStyle = '#16181d'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(sx - 14, sy); ctx.lineTo(sx + 14, sy); ctx.moveTo(sx, sy - 14); ctx.lineTo(sx, sy + 14); ctx.stroke();
+        ctx.strokeRect(sx - 6, sy - 6, 12, 12);
+      }
+      ctx.fillStyle = '#eef2e8'; ctx.fillRect(0, 0, W, LH); ctx.fillRect(0, 8 * LH, W, 2 * LH);
+      txt(label.slice(0, COLS), 0, 0, false);
+      var bottomTxt;
+      if (c && c.kind === 'zero' && c.step < 3) bottomTxt = ['Left Bound?', 'Right Bound?', 'Guess?'][c.step];
+      else if (c && c.kind === 'intersect' && c.step < 3) bottomTxt = ['First curve?', 'Second curve?', 'Guess?'][c.step];
+      if (c && c.step === 3) { txt(c.kind === 'zero' ? 'Zero' : 'Intersection', 0, 8); txt('X=' + fmt(c.res), 0, 9); txt('Y=' + fmt(c.kind === 'zero' ? 0 : c.ry), 13, 9); }
+      else if (tr.input !== null && tr.input !== undefined) { txt('X=' + tr.input, 0, 9); cursorAt(Math.min(COLS - 1, 2 + tr.input.length), 9); if (bottomTxt) txt(bottomTxt, 0, 8); }
+      else { if (bottomTxt) txt(bottomTxt, 0, 8); if (isFinite(px)) { txt('X=' + fmt(px).slice(0, 10), 0, 9); txt('Y=' + (isFinite(py) ? fmt(py).slice(0, 10) : ''), 13, 9); } }
+    }
+  }
+  function render() {
+    if (!ctx) return;
+    var s = st.screen;
+    if (s === 'home') drawHome(); else if (s === 'menu') drawMenu(); else if (s === 'listedit') drawList(); else if (s === 'yeq') drawYeq();
+    else if (s === 'window') drawWindow(); else if (s === 'graph') drawGraph(); else if (s === 'wizard') drawWizard(); else if (s === 'err') drawErr();
+    else if (s === 'table') drawTable(); else if (s === 'plot') drawPlot();
+    var ind = document.getElementById('trInd'); if (ind) ind.textContent = st.second ? '2nd is on' : '';
+    document.querySelectorAll('#trKeys .tk').forEach(function (el) { el.classList.toggle('on2', st.second && el.dataset.id === '2nd'); });
+  }
+
+  // ---------- key dispatch ----------
+  var CH = { '0': '0', '1': '1', '2': '2', '3': '3', '4': '4', '5': '5', '6': '6', '7': '7', '8': '8', '9': '9', dot: '.', add: '+', sub: '-', mul: '*', div: '/', pow: '^', lp: '(', rp: ')', comma: ',', neg: '⁻', xt: 'X', sq: '²', inv: '⁻¹' };
+  function press(id) {
+    var sec = st.second; st.second = false;
+    if (id === '2nd') { st.second = !sec; render(); return; }
+    if (id === 'alpha') { tip('ALPHA types letters. You will not need it for Algebra 1 here.'); render(); return; }
+    if (sec) {
+      if (id === 'mode') { st.screen = 'home'; st.tr = null; st.calc = null; render(); return; }
+      if (id === 'yeq') { openMenu(plotMenu()); tip('STAT PLOT. Press <span class="kbd">ENTER</span> for Plot1, then <span class="kbd">ENTER</span> on On.'); return; }
+      if (id === 'trace') { openMenu(calcMenu()); return; }
+      if (id === 'graph') { st.screen = 'table'; st.tbl.top = 0; tip('TABLE shows x and y values. Use <span class="kbd">▲</span> <span class="kbd">▼</span> to scroll.'); render(); return; }
+      if (id === 'neg') { route({ ch: 'Ans' }); return; }
+      if (id === 'sq') { route({ ch: '√(' }); return; }
+      if (id === 'pow') { route({ ch: 'π' }); return; }
+      if (id === '1' || id === '2' || id === '3') { route({ ch: 'L' + id, list: 'L' + id }); return; }
+      if (id === 'enter') { if (st.screen === 'home' && st.lastEntry) { st.entry = st.lastEntry; st.cur = st.entry.length; render(); } return; }
+      if (id === 'del' || id === 'window' || id === 'zoom' || id === 'stat') { tip('That 2nd function is not needed for Algebra 1 in this trainer.'); render(); return; }
+      tip('That 2nd function is not used in this trainer.'); render(); return;
+    }
+    if (id === 'on') { render(); return; }
+    if (id === 'mode') { tip('MODE settings stay at the normal settings. Press <span class="kbd s">2nd</span> <span class="kbd">MODE</span> (QUIT) to go back to the home screen.'); render(); return; }
+    if (id === 'stat') { openMenu(statMenu()); tip('EDIT: 1:Edit to type data. Press <span class="kbd">▶</span> for CALC.'); return; }
+    if (id === 'yeq') { goYeq(); return; }
+    if (id === 'window') { st.screen = 'window'; st.wRow = 0; st.wBuf = null; tip('Type a value and press <span class="kbd">ENTER</span>. Xmin and Xmax set the left and right edges.'); render(); return; }
+    if (id === 'zoom') { openMenu(zoomMenu()); tip('6:ZStandard is the normal window. 9:ZoomStat fits your data.'); return; }
+    if (id === 'graph') { st.screen = 'graph'; st.tr = null; st.calc = null; render(); return; }
+    if (id === 'trace') { startTrace(); return; }
+    if (id === 'vars') { if (['home', 'yeq', 'wizard'].indexOf(st.screen) >= 0) { openMenu(varsMenu()); tip('Press <span class="kbd">▶</span> for Y-VARS, then 1:Function to pick Y1.'); } return; }
+    if (['math', 'apps', 'prgm', 'sin', 'cos', 'tan', 'log', 'ln', 'sto'].indexOf(id) >= 0) { tip('That key is not needed for Algebra 1 in this trainer.'); render(); return; }
+    if (CH[id] !== undefined) { route({ ch: CH[id] }); return; }
+    route(id);
+  }
+  function route(k) {
+    var s = st.screen;
+    if (s === 'err') {
+      if (k === 'quit' || (k.ch === '1')) { st.screen = 'home'; st.entry = ''; st.cur = 0; }
+      else if (k.ch === '2' || k === 'enter') { st.screen = st.err.back === 'err' ? 'home' : st.err.back; }
+      else { st.screen = 'home'; }
+      render(); return;
+    }
+    if (s === 'menu') { menuKey(k.ch && /^\d$/.test(k.ch) ? k.ch : k); return; }
+    if (s === 'listedit') { leKey(k); return; }
+    if (s === 'wizard') { if (k.ch && !k.list) { tip('Use <span class="kbd s">2nd</span> <span class="kbd">1</span> for L1 or <span class="kbd s">2nd</span> <span class="kbd">2</span> for L2.'); return; } wizKey(k); return; }
+    if (s === 'yeq') { yeqKey(k); return; }
+    if (s === 'window') { winKey(k); return; }
+    if (s === 'graph') { graphKey(k); return; }
+    if (s === 'table') { tblKey(k); return; }
+    if (s === 'plot') {
+      if (k === 'left' || k === 'right') st.plotSel = 1 - st.plotSel;
+      else if (k === 'enter') { st.plot1 = st.plotSel === 0; tip(st.plot1 ? 'Plot1 is On. Now press <span class="kbd">ZOOM</span> <span class="kbd">9</span> (ZoomStat).' : 'Plot1 is Off.'); }
+      else if (k === 'clear') st.screen = 'home';
+      render(); return;
+    }
+    // home
+    if (k.ch) {
+      var ch = k.ch;
+      if (!st.entry && ['+', '-', '*', '/', '^', '²', '⁻¹'].indexOf(ch) >= 0) { st.entry = 'Ans'; st.cur = 3; }
+      insertText(ch, 'home'); return;
+    }
+    if (k === 'enter') { runHome(); return; }
+    if (k === 'clear') { if (st.entry) { st.entry = ''; st.cur = 0; } else st.hist = []; render(); return; }
+    if (k === 'del') { if (st.cur < st.entry.length) st.entry = st.entry.slice(0, st.cur) + st.entry.slice(st.cur + tokLen(st.entry, st.cur)); else if (st.cur > 0) { st.entry = st.entry.slice(0, -1); st.cur--; } render(); return; }
+    if (k === 'left') { st.cur = Math.max(0, st.cur - 1); render(); return; }
+    if (k === 'right') { st.cur = Math.min(st.entry.length, st.cur + 1); render(); return; }
+    if (k === 'up' || k === 'down') { render(); return; }
+  }
+
+  // ---------- build ----------
+  function build() {
+    if (built) return; built = true;
+    cv = document.getElementById('trCanvas'); ctx = cv.getContext('2d');
+    var box = document.getElementById('trKeys');
+    KEYS.forEach(function (k, i) {
+      if (!k) { return; }
+      var d = document.createElement('div'); d.className = 'tk ' + (k[3] || ''); d.dataset.id = k[0];
+      d.innerHTML = '<small>' + (k[2] || '&nbsp;') + '</small>';
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = k[1]; b.setAttribute('aria-label', k[1]);
+      b.addEventListener('pointerdown', function (e) { e.preventDefault(); });
+      b.addEventListener('click', function () { press(k[0]); });
+      d.appendChild(b);
+      var row = Math.floor(i / 5), col = i % 5;
+      d.style.gridRow = String(row + 1); d.style.gridColumn = String(col + 1);
+      box.appendChild(d);
+    });
+    var ar = document.createElement('div'); ar.className = 'tr-arrows';
+    [['up', '▲', '32%', '0'], ['down', '▼', '32%', '64%'], ['left', '◀', '0', '32%'], ['right', '▶', '64%', '32%']].forEach(function (a) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = a[1]; b.setAttribute('aria-label', a[0]); b.style.left = a[2]; b.style.top = a[3];
+      b.addEventListener('pointerdown', function (e) { e.preventDefault(); });
+      b.addEventListener('click', function () { press(a[0]); });
+      ar.appendChild(b);
+    });
+    box.appendChild(ar);
+    document.addEventListener('keydown', function (e) {
+      if (document.getElementById('trainer').style.display !== 'block') return;
+      var map = { Enter: 'enter', Backspace: 'del', Delete: 'del', Escape: 'clear', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', '+': 'add', '-': 'sub', '*': 'mul', '/': 'div', '^': 'pow', '(': 'lp', ')': 'rp', '.': 'dot', ',': 'comma', x: 'xt', X: 'xt' };
+      var id = /^[0-9]$/.test(e.key) ? e.key : map[e.key];
+      if (id) { e.preventDefault(); press(id); }
+    });
+    setInterval(function () { blink = !blink; if (document.getElementById('trainer').style.display === 'block') render(); }, 550);
+  }
+  function count(what, perDay) {
+    if (typeof track !== 'function') return;
+    if (perDay) { var k = 'ac_stat_' + what + '_' + new Date().toISOString().slice(0, 10); try { if (localStorage.getItem(k)) return; localStorage.setItem(k, '1'); } catch (e) {} }
+    track(what, true);
+  }
+  function open() { build(); count('ti84-practice-opened'); count('ti84-practice-student-day', true); document.getElementById('trainer').style.display = 'block'; if (window.Tools) Tools.toggleCalc(false); render(); }
+  function close() { document.getElementById('trainer').style.display = 'none'; }
+  return { open: open, close: close, press: press, _st: st };
 })();
 </script>
 
@@ -3269,12 +4025,17 @@ function loadHome() {
   document.getElementById('barTitle').textContent = 'Algebra Coach';
   document.getElementById('btnHome').style.display = 'none';
   setSaveStatus('');
+  Tools.setMode('graphing');
   call('api_bootstrap').then(function (b) {
     var v = document.getElementById('view');
     if (b.needProfile) { profileForm(null); return; }
     var p = b.name || '';
     var h = '<div class="card"><h2>Hi ' + esc(p) + '</h2><p class="muted">Pick an assignment. Your work saves on this device as you go. Use the Coach for hints. It will help you think it through, not give you the answer. When you finish, press Submit, then send your work to your teacher.</p>' +
       '<button type="button" class="small ghost" onclick="profileForm(true)">Not you? Change name</button></div>';
+    h += '<div class="card list-item"><div class="grow"><b>Graphing calculator</b><br><span class="muted">Graph lines, make a scatter plot, and find a best-fitting line. Use it with any assignment, here or on paper.</span></div>' +
+      '<button type="button" class="primary" onclick="Tools.setMode(\'graphing\');Tools.toggleCalc(true);Tools.tab(\'graph\');track(\'graphing-calculator-opened\', true)">Open</button></div>' +
+      '<div class="card list-item"><div class="grow"><b>TI-84 practice calculator</b><br><span class="muted">Practice the same keys and menus as a TI-84 or TI-83, for classes that use one.</span></div>' +
+      '<button type="button" class="primary" onclick="Trainer.open()">Open</button></div>';
     if (!b.assignments.length) h += '<div class="card muted">No assignments are open right now.</div>';
     b.assignments.forEach(function (a) {
       var st = { 'new': 'Not started', active: 'In progress', locked: 'Locked: see your teacher', submitted: 'Submitted' }[a.state] || a.state;
