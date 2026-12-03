@@ -2886,8 +2886,8 @@ var Trainer = (function () {
     if (!xs.length || xs.length !== ys.length) { st.screen = 'home'; showErr('DIM MISMATCH', 'Put the same number of values in L1 and L2 first.'); return; }
     if (!st.plot1) tip('ZoomStat fits the window to your data. Turn on Plot1 (2nd Y=) to see the points.');
     var a = Math.min.apply(null, xs), b = Math.max.apply(null, xs), c = Math.min.apply(null, ys), d = Math.max.apply(null, ys);
-    var px = (b - a) * 0.1 || 1, py = (d - c) * 0.1 || 1;
-    setWin({ xmin: a - px, xmax: b + px, xscl: niceScl(b - a), ymin: c - py, ymax: d + py, yscl: niceScl(d - c) });
+    var px = (b - a) * 0.1 || 1, py = (d - c) * 0.25 || 1;
+    setWin({ xmin: a - px, xmax: b + px, xscl: niceScl(b - a), ymin: c - py * 1.6, ymax: d + py, yscl: niceScl(d - c) });
   }
   function zoomFit() {
     var fs = activeFns(); if (!fs.length) { setWin(st.win); return; }
